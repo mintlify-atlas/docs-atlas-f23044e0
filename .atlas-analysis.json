@@ -1,0 +1,141 @@
+{
+  "projectType": "infrastructure",
+  "projectName": "Microservices App",
+  "projectDescription": "Production-grade microservices platform built with Go, Node.js, React, gRPC/Connect, Kubernetes, and comprehensive observability",
+  "theme": "aspen",
+  "primaryColor": "#0ea5e9",
+  "lightColor": "#38bdf8",
+  "darkColor": "#0284c7",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "architecture"
+            ]
+          },
+          {
+            "group": "Development",
+            "pages": [
+              "development/environment-setup",
+              "development/docker-compose",
+              "development/kubernetes-tilt",
+              "development/frontend"
+            ]
+          },
+          {
+            "group": "Services",
+            "pages": [
+              "services/overview",
+              "services/greeter",
+              "services/caller",
+              "services/gateway",
+              "services/auth-service",
+              "services/custom-lang-service"
+            ]
+          },
+          {
+            "group": "Protocol Buffers",
+            "pages": [
+              "protobuf/overview",
+              "protobuf/code-generation",
+              "protobuf/creating-services"
+            ]
+          },
+          {
+            "group": "Deployment",
+            "pages": [
+              "deployment/kubernetes",
+              "deployment/nixidy",
+              "deployment/traefik",
+              "deployment/observability"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/adding-go-service",
+              "guides/adding-nodejs-service",
+              "guides/testing",
+              "guides/debugging"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "gRPC Services",
+            "pages": [
+              "api/greeter-service",
+              "api/caller-service",
+              "api/gateway-service"
+            ]
+          },
+          {
+            "group": "REST APIs",
+            "pages": [
+              "api/auth-api",
+              "api/custom-lang-api"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "Reference",
+        "groups": [
+          {
+            "group": "Development Tools",
+            "pages": [
+              "reference/commands",
+              "reference/environment-variables",
+              "reference/style-guides"
+            ]
+          },
+          {
+            "group": "CI/CD",
+            "pages": [
+              "reference/github-actions",
+              "reference/pre-commit-hooks"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Polyglot microservices with Go (connect-go/gRPC) and Node.js (Express)",
+    "Type-safe frontend with React 19, TypeScript, connect-query, and TanStack Query",
+    "Protocol Buffers for service contracts with buf for schema management",
+    "Kubernetes deployment with Tilt for local development and nixidy for manifest generation",
+    "Docker Compose for lightweight local development",
+    "Traefik v3 reverse proxy with middleware (CORS, auth, rate limiting, retry)",
+    "PostgreSQL 17 with separate databases per service",
+    "OpenTelemetry instrumentation for distributed tracing and metrics",
+    "Nix/devenv for reproducible development environments",
+    "Comprehensive CI/CD with GitHub Actions and pre-commit hooks"
+  ],
+  "publicApiSurface": [
+    "greeter.v1.GreeterService.Greet",
+    "caller.v1.CallerService (internal)",
+    "gateway.v1.GatewayService.InvokeCustom",
+    "POST /auth/signup",
+    "POST /auth/login",
+    "POST /auth/verify",
+    "custom-lang-service HTTP endpoints",
+    "buf generate - Code generation from proto definitions",
+    "new-service go <name> [port] - Create new Go service",
+    "new-service custom <name> [port] - Create new Node.js service",
+    "fmt - Format all code (Go + TypeScript + Nix)",
+    "lint - Lint all code",
+    "buf-check - Proto lint and breaking change detection",
+    "gen-manifests - Generate Kubernetes manifests from nixidy",
+    "test-smoke - End-to-end smoke tests"
+  ]
+}
