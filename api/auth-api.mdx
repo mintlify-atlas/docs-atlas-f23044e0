@@ -16,7 +16,7 @@ The Auth Service provides user authentication and authorization using JWT tokens
 ## Base URL
 
 ```
-http://auth-service:3000
+http://auth-service:8090
 ```
 
 ---
@@ -27,7 +27,7 @@ http://auth-service:3000
 
 <RequestExample>
 ```bash GET /healthz
-curl -X GET http://auth-service:3000/healthz
+curl -X GET http://auth-service:8090/healthz
 ```
 </RequestExample>
 
@@ -55,7 +55,7 @@ Checks the health status of the auth service and database connection.
 
 <RequestExample>
 ```bash GET /.well-known/jwks.json
-curl -X GET http://auth-service:3000/.well-known/jwks.json
+curl -X GET http://auth-service:8090/.well-known/jwks.json
 ```
 </RequestExample>
 
@@ -112,7 +112,7 @@ Returns the public keys used to verify JWT tokens. Used for validating tokens si
 
 <RequestExample>
 ```bash POST /auth/register
-curl -X POST http://auth-service:3000/auth/register \
+curl -X POST http://auth-service:8090/auth/register \
   -H "Content-Type: application/json" \
   -d '{
     "email": "user@example.com",
@@ -190,7 +190,7 @@ Creates a new user account. Passwords are hashed using bcrypt before storage.
 
 <RequestExample>
 ```bash POST /auth/login
-curl -X POST http://auth-service:3000/auth/login \
+curl -X POST http://auth-service:8090/auth/login \
   -H "Content-Type: application/json" \
   -d '{
     "email": "user@example.com",
@@ -258,7 +258,7 @@ Authenticates a user and returns a JWT token. The token is valid for 24 hours an
 
 <RequestExample>
 ```bash GET /verify
-curl -X GET http://auth-service:3000/verify \
+curl -X GET http://auth-service:8090/verify \
   -H "Authorization: Bearer eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImFiYzEyMyJ9..."
 ```
 </RequestExample>
