@@ -1,0 +1,306 @@
+---
+title: Environment Setup
+description: Setting up your development environment with Nix and devenv
+---
+
+The microservices-app uses [Nix](https://nixos.org/) and [devenv](https://devenv.sh/) to provide a reproducible development environment with all necessary tools pre-installed.
+
+## Prerequisites
+
+- Docker (for running services locally)
+- Git
+- macOS or Linux
+
+## Installation
+
+<Steps>
+  <Step title="Install Nix with Determinate Systems installer">
+    The Determinate Systems installer provides a production-ready Nix setup with sensible defaults.
+
+    ```bash
+    curl -fsSL https://install.determinate.systems/nix | sh -s -- install
+    ```
+  </Step>
+
+  <Step title="Install direnv and nix-direnv">
+    These tools automatically activate the development environment when you enter the project directory.
+
+    ```bash
+    nix profile install nixpkgs#direnv nixpkgs#nix-direnv
+    ```
+  </Step>
+
+  <Step title="Configure direnv shell hook">
+    Add the following to your shell configuration file:
+
+    <CodeGroup>
+      ```bash zsh (~/.zshrc)
+      eval "$(direnv hook zsh)"
+      ```
+
+      ```bash bash (~/.bashrc)
+      eval "$(direnv hook bash)"
+      ```
+    </CodeGroup>
+
+    Then reload your shell:
+    ```bash
+    source ~/.zshrc  # or ~/.bashrc for bash
+    ```
+  </Step>
+
+  <Step title="Clone the repository">
+    ```bash
+    git clone https://github.com/hackz-megalo-cup/microservices-infra
+    cd microservice-app
+    ```
+  </Step>
+
+  <Step title="Activate the development environment">
+    Allow direnv to load the environment:
+
+    ```bash
+    direnv allow
+    ```
+
+    <Note>
+      The first time you run this, devenv will download and install all required tools including Go 1.26, Node.js 24, kubectl, Tilt, buf, and more. This may take several minutes.
+    </Note>
+  </Step>
+
+  <Step title="Copy environment files">
+    Create local environment configuration:
+
+    ```bash
+    cp .env.example .env
+    cp frontend/.env.example frontend/.env
+    ```
+
+    <Note>
+      The default values work out of the box for both Docker Compose and Tilt/Kubernetes setups.
+    </Note>
+  </Step>
+</Steps>
+
+## Included Tools
+
+Once the devenv shell is activated, you'll have access to the following tools:
+
+### Core Development
+
+| Tool | Version | Purpose |
+|------|---------|--------|
+| `go` | 1.26 | Go compiler and toolchain |
+| `nodejs` | 24 | Node.js runtime for frontend and Node.js services |
+| `buf` | Latest | Protocol Buffers toolchain |
+| `git` | Latest | Version control |
+
+### Kubernetes & Cloud Native
+
+| Tool | Version | Purpose |
+|------|---------|--------|
+| `kind` | Latest | Local Kubernetes clusters |
+| `kubectl` | Latest | Kubernetes CLI |
+| `helm` | Latest | Kubernetes package manager |
+| `tilt` | Latest | Local Kubernetes development environment |
+
+### Debugging & Utilities
+
+| Tool | Version | Purpose |
+|------|---------|--------|
+| `grpcurl` | Latest | gRPC debugging CLI |
+| `protobuf` | Latest | Protocol Buffers compiler |
+| `watchexec` | Latest | File watching utility |
+| `skopeo` | Latest | Container image operations |
+
+### Code Quality
+
+| Tool | Version | Purpose |
+|------|---------|--------|
+| `golangci-lint` | Latest | Go linter (installed on first use) |
+| `goimports` | Latest | Go import formatter (installed on first use) |
+| `treefmt` | Latest | Multi-language formatter |
+
+<Note>
+  Tools like `golangci-lint` and `goimports` are automatically installed to `.devenv/go-bin/` when you first enter the shell. This ensures they're built with the same Go version as your project.
+</Note>
+
+## Custom Commands
+
+devenv provides custom scripts for common tasks:
+
+### Code Quality
+
+```bash
+# Format all code (Go, TypeScript, Nix) and stage changes
+fmt
+
+# Run all linters (golangci-lint + Biome)
+lint
+
+# Check protobuf schemas for lint errors and breaking changes
+buf-check
+```
+
+### Code Generation
+
+```bash
+# Generate Go and TypeScript code from Protocol Buffers
+buf generate
+
+# Generate Kubernetes manifests from nixidy modules
+gen-manifests
+```
+
+### Kubernetes Development
+
+```bash
+# Build and load microservice images into Kind cluster
+load-microservice-images
+
+# Watch nixidy modules and auto-apply changes to k8s
+watch-manifests
+
+# Fix empty chartHash in nixidy modules
+fix-chart-hash
+```
+
+### Debugging
+
+```bash
+# Check Kubernetes pod status and recent events
+debug-k8s
+
+# Test gRPC endpoints with grpcurl
+debug-grpc
+
+# Run smoke tests against running services
+test-smoke
+
+# Verify Nix expressions evaluate correctly
+nix-check
+```
+
+### Service Scaffolding
+
+```bash
+# Create a new Go microservice
+new-service go <name> [port]
+
+# Create a new Node.js microservice
+new-service custom <name> [port]
+```
+
+## Pre-commit Hooks
+
+devenv automatically configures Git pre-commit hooks that run on every commit:
+
+| Hook | Description |
+|------|-------------|
+| **treefmt** | Formats Nix, Go, and TypeScript files |
+| **golangci-lint** | Runs Go linter on Go files |
+| **goimports** | Organizes Go imports |
+| **biome** | Runs Biome linter on TypeScript/TSX files |
+| **go test** | Runs Go unit tests |
+
+<Warning>
+  If any hook fails, the commit will be blocked. Run `fmt` and `lint` to fix issues before retrying.
+</Warning>
+
+## Environment Variables
+
+The development environment uses the following environment variable files:
+
+### Root `.env`
+
+Used by Docker Compose and shared services:
+
+```bash
+# PostgreSQL
+POSTGRES_USER=devuser
+POSTGRES_PASSWORD=devpass
+
+# greeter service
+CALLER_BASE_URL=http://caller:8081
+EXTERNAL_API_URL=https://httpbin.org/get
+GREETER_DATABASE_URL=postgresql://devuser:devpass@postgres:5432/greeter_db
+
+# caller service
+CALLER_DATABASE_URL=postgresql://devuser:devpass@postgres:5432/caller_db
+
+# gateway service
+CUSTOM_LANG_BASE_URL=http://custom-lang-service:3000
+GATEWAY_DATABASE_URL=postgresql://devuser:devpass@postgres:5432/gateway_db
+
+# custom-lang-service
+LANG_DATABASE_URL=postgresql://devuser:devpass@postgres:5432/lang_db
+
+# auth-service
+JWT_SECRET=dev-secret
+AUTH_DATABASE_URL=postgresql://devuser:devpass@postgres:5432/auth_db
+
+# frontend
+VITE_API_BASE_URL=http://localhost:30081
+VITE_USE_MOCK=false
+```
+
+### Frontend `.env`
+
+Frontend-specific configuration in `frontend/.env`:
+
+```bash
+VITE_API_BASE_URL=http://localhost:30081  # Traefik API gateway URL
+VITE_USE_MOCK=false                       # Enable MSW mock mode
+```
+
+<Note>
+  All environment variables prefixed with `VITE_` are exposed to the frontend application at build time.
+</Note>
+
+## Troubleshooting
+
+### Shell activation fails
+
+If `direnv allow` fails to activate the environment:
+
+```bash
+# Check direnv status
+direnv status
+
+# Manually reload
+direnv reload
+```
+
+### Tool not found after activation
+
+Some tools are installed lazily on first use. Try running the tool directly:
+
+```bash
+# This will trigger installation
+golangci-lint --version
+goimports -h
+```
+
+### Pre-commit hooks causing issues
+
+You can bypass hooks temporarily (not recommended for normal development):
+
+```bash
+git commit --no-verify -m "message"
+```
+
+Or disable specific hooks in `.pre-commit-config.yaml`.
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Docker Compose" icon="docker" href="/development/docker-compose">
+    Run services with Docker Compose
+  </Card>
+  <Card title="Kubernetes + Tilt" icon="dharmachakra" href="/development/kubernetes-tilt">
+    Set up local Kubernetes development
+  </Card>
+  <Card title="Frontend Development" icon="react" href="/development/frontend">
+    Start frontend development
+  </Card>
+</CardGroup>

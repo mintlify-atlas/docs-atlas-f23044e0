@@ -1,80 +1,336 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+title: Quick Start
+description: Get the microservices platform running locally in under 5 minutes
 ---
 
-## Get started in three steps
+## Prerequisites
 
-Get your documentation site running locally and make your first customization.
+Before you begin, ensure you have:
 
-### Step 1: Set up your local environment
-
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
-
-### Step 2: Deploy your changes
-
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
-
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
-
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
-
-### Step 3: Go live
-
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
-
-## Next steps
-
-Now that you have your docs running, explore these key features:
-
-<CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
-</CardGroup>
+- **Docker Desktop** running (for Docker Compose or Kind)
+- **Git** installed
+- **Terminal** with bash or zsh
 
 <Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
+  You don't need to install Go, Node.js, or other tools manually - Nix will handle all dependencies automatically!
 </Note>
+
+## Setup Instructions
+
+<Steps>
+  <Step title="Install Nix and direnv">
+    Install the Determinate Nix installer and direnv for automatic environment setup:
+
+    ```bash
+    curl -fsSL https://install.determinate.systems/nix | sh -s -- install
+    nix profile install nixpkgs#direnv nixpkgs#nix-direnv
+    ```
+
+    Add direnv hook to your shell (choose your shell):
+
+    <CodeGroup>
+      ```bash zsh
+      echo 'eval "$(direnv hook zsh)"' >> ~/.zshrc
+      source ~/.zshrc
+      ```
+
+      ```bash bash
+      echo 'eval "$(direnv hook bash)"' >> ~/.bashrc
+      source ~/.bashrc
+      ```
+    </CodeGroup>
+
+    <Info>
+      Nix provides reproducible development environments. The Determinate installer makes setup seamless on macOS and Linux.
+    </Info>
+  </Step>
+
+  <Step title="Clone the Repository">
+    Clone the repository and navigate to the directory:
+
+    ```bash
+    git clone https://github.com/hackz-megalo-cup/microservices-infra
+    cd microservice-app
+    ```
+
+    Allow direnv to activate the Nix environment:
+
+    ```bash
+    direnv allow
+    ```
+
+    <Warning>
+      The first `direnv allow` may take 5-10 minutes as it downloads and installs all development tools (Go, Node.js, buf, kubectl, tilt, etc.). Subsequent uses are instant.
+    </Warning>
+
+    Once complete, you'll have access to all project commands:
+
+    ```bash
+    go version        # Go 1.21+
+    node --version    # Node.js 20+
+    buf --version     # Protocol Buffers tooling
+    tilt version      # Kubernetes development tool
+    ```
+  </Step>
+
+  <Step title="Configure Environment Variables">
+    Copy the example environment files:
+
+    ```bash
+    cp .env.example .env
+    cp frontend/.env.example frontend/.env
+    ```
+
+    <Info>
+      Default values work out of the box for local development. You can customize them later if needed.
+    </Info>
+
+    The `.env` file contains configuration for all services:
+
+    ```bash .env
+    # PostgreSQL
+    POSTGRES_USER=devuser
+    POSTGRES_PASSWORD=devpass
+
+    # Services
+    CALLER_BASE_URL=http://caller:8081
+    EXTERNAL_API_URL=https://httpbin.org/get
+    GREETER_DATABASE_URL=postgresql://devuser:devpass@postgres:5432/greeter_db
+
+    # Auth
+    JWT_SECRET=dev-secret
+
+    # Frontend
+    VITE_API_BASE_URL=http://localhost:30081
+    VITE_USE_MOCK=false
+    ```
+  </Step>
+
+  <Step title="Choose Your Development Mode">
+    You have three options for running the platform:
+
+    ### Option 1: Docker Compose (Recommended for beginners)
+
+    Fastest way to get started. No Kubernetes complexity.
+
+    ```bash
+    docker compose up
+    ```
+
+    Access points:
+    - **Frontend**: http://localhost:30081
+    - **Traefik Dashboard**: http://localhost:30081/dashboard/
+    - **PostgreSQL**: localhost:5432
+
+    <Info>
+      This mode runs all services but without the observability stack (Prometheus, Grafana, etc.).
+    </Info>
+
+    ### Option 2: Kubernetes with Tilt (Lightweight)
+
+    Local Kubernetes with Kind, without heavy monitoring infrastructure.
+
+    ```bash
+    # Clone and setup infrastructure repo
+    git clone https://github.com/hackz-megalo-cup/microservices-infra
+    cd microservices-infra
+    direnv allow
+    bootstrap  # Creates lightweight Kind cluster
+    ```
+
+    ```bash
+    # Return to app repo and start Tilt
+    cd ../microservice-app
+    tilt up
+    ```
+
+    Access the Tilt UI at http://localhost:10350 to monitor service status.
+
+    ### Option 3: Kubernetes with Full Observability (For advanced users)
+
+    Complete setup with Prometheus, Grafana, Loki, and Tempo.
+
+    ```bash
+    # Clone and setup infrastructure repo
+    git clone https://github.com/hackz-megalo-cup/microservices-infra
+    cd microservices-infra
+    direnv allow
+    full-bootstrap  # Requires 8GB+ RAM
+    ```
+
+    ```bash
+    # Return to app repo and start Tilt
+    cd ../microservice-app
+    tilt up
+    ```
+
+    <Warning>
+      The full observability stack requires significant resources (8GB+ RAM recommended). Use `bootstrap` for a lighter setup.
+    </Warning>
+
+    Access points:
+    - **Tilt Dashboard**: http://localhost:10350
+    - **Traefik**: http://localhost:30081
+    - **Grafana**: http://localhost:30300 (admin/admin)
+    - **Prometheus**: http://localhost:30090
+    - **Hubble UI**: http://localhost:31235 (Network visualization)
+
+    <Info>
+      Run Tilt in the background: `tilt up > /dev/null 2>&1 &`
+    </Info>
+  </Step>
+
+  <Step title="Verify the Installation">
+    Test that services are responding:
+
+    ```bash
+    # Check Traefik (API gateway)
+    curl http://localhost:30081
+
+    # Test the greeter service via Traefik
+    curl -X POST http://localhost:30081/greeter.v1.GreeterService/Greet \
+      -H "Content-Type: application/json" \
+      -d '{"name": "Developer"}'
+    ```
+
+    Expected response:
+    ```json
+    {
+      "message": "Hello Developer from greeter-service!",
+      "externalStatus": 200,
+      "externalBodyLength": 350
+    }
+    ```
+
+    <Note>
+      If using Tilt, check the health-check resource in the Tilt UI at http://localhost:10350 for service status.
+    </Note>
+  </Step>
+</Steps>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card
+    title="Frontend Development"
+    icon="react"
+    href="/frontend-development"
+  >
+    Learn how to run the React frontend in development mode
+  </Card>
+  <Card
+    title="Architecture Overview"
+    icon="sitemap"
+    href="/architecture"
+  >
+    Understand how the microservices communicate
+  </Card>
+  <Card
+    title="Adding Services"
+    icon="plus"
+    href="/adding-services"
+  >
+    Create new Go or Node.js microservices
+  </Card>
+  <Card
+    title="Protocol Buffers"
+    icon="file-code"
+    href="/protocol-buffers"
+  >
+    Work with proto definitions and code generation
+  </Card>
+</CardGroup>
+
+## Troubleshooting
+
+<AccordionGroup>
+  <Accordion title="Nix installation fails">
+    Ensure you have admin/sudo access. On macOS, you may need to grant Full Disk Access to your terminal in System Preferences > Security & Privacy.
+
+    Try the official installer as an alternative:
+    ```bash
+    sh <(curl -L https://nixos.org/nix/install) --daemon
+    ```
+  </Accordion>
+
+  <Accordion title="direnv allow does nothing">
+    Make sure you added the direnv hook to your shell configuration:
+
+    ```bash
+    # Check if hook is loaded
+    type direnv
+
+    # If not found, add the hook and reload
+    echo 'eval "$(direnv hook zsh)"' >> ~/.zshrc  # or ~/.bashrc
+    source ~/.zshrc
+    ```
+  </Accordion>
+
+  <Accordion title="Docker Compose services fail to start">
+    Check Docker Desktop is running and you have sufficient resources allocated:
+
+    ```bash
+    docker info
+    docker compose logs <service-name>
+    ```
+
+    Common issues:
+    - Port conflicts (5432, 30081 already in use)
+    - Insufficient memory (allocate at least 4GB to Docker)
+    - Network issues (firewall blocking containers)
+  </Accordion>
+
+  <Accordion title="Tilt fails to start services">
+    Ensure Kind cluster is running:
+
+    ```bash
+    kind get clusters
+    kubectl cluster-info
+    ```
+
+    If the cluster is missing, create it:
+    ```bash
+    kind create cluster --name microservice-app
+    ```
+
+    Check Tilt logs for specific errors:
+    ```bash
+    tilt down
+    tilt up
+    ```
+  </Accordion>
+
+  <Accordion title="Protocol Buffer generation fails">
+    Regenerate proto files:
+
+    ```bash
+    buf generate
+    ```
+
+    If `buf` is not found, ensure direnv is activated:
+    ```bash
+    direnv allow
+    which buf  # Should show path in /nix/store
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Development Commands
+
+Once set up, you have access to these helper commands:
+
+| Command | Description |
+|---------|-------------|
+| `fmt` | Format all code (Go, TypeScript, Nix) and stage changes |
+| `lint` | Run linters across all languages |
+| `buf-check` | Lint Protocol Buffers and check for breaking changes |
+| `gen-manifests` | Regenerate Kubernetes manifests from nixidy modules |
+| `debug-k8s` | Show pod status and recent events |
+| `debug-grpc` | Test gRPC endpoints with grpcurl |
+| `test-smoke` | Run smoke tests against running services |
+| `new-service go <name>` | Generate new Go service scaffold |
+| `new-service custom <name>` | Generate new Node.js service scaffold |
+
+<Info>
+  Run these commands from the project root after `direnv allow` has activated the environment.
+</Info>

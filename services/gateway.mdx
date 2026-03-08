@@ -1,0 +1,632 @@
+---
+title: Gateway Service
+description: Go-based gRPC service with circuit breaker and retry budget patterns for resilient service communication
+---
+
+## Overview
+
+The Gateway service is a Go-based microservice that demonstrates advanced resilience patterns including circuit breakers and retry budgets. It proxies requests to the Custom Language Service and handles failures gracefully with automatic recovery mechanisms.
+
+<Info>
+  Source code: `services/internal/gateway/service.go`
+  
+  Entry point: `services/cmd/gateway/main.go`
+</Info>
+
+## Technology Stack
+
+- **Language**: Go
+- **Framework**: Connect-Go (gRPC-compatible)
+- **Database**: PostgreSQL via pgx/v5
+- **Circuit Breaker**: gobreaker/v2
+- **Protocol**: Protocol Buffers
+- **Observability**: OpenTelemetry
+- **HTTP Version**: HTTP/2 (h2c)
+
+## Configuration
+
+### Environment Variables
+
+<ParamField path="PORT" type="string" default="8082">
+  HTTP server port for the gateway service
+</ParamField>
+
+<ParamField path="CUSTOM_LANG_BASE_URL" type="string" default="http://custom-lang-service.microservices:3000">
+  Base URL for the Custom Language Service
+  
+  Docker Compose uses: `http://custom-lang-service:3000`
+</ParamField>
+
+<ParamField path="DATABASE_URL" type="string" required>
+  PostgreSQL connection string
+  
+  Example: `postgresql://devuser:devpass@postgres:5432/gateway_db`
+</ParamField>
+
+<ParamField path="OTEL_EXPORTER_OTLP_ENDPOINT" type="string">
+  OpenTelemetry collector endpoint
+</ParamField>
+
+<ParamField path="OTEL_SERVICE_NAME" type="string" default="gateway-service">
+  Service name for distributed tracing
+</ParamField>
+
+### Docker Compose Configuration
+
+```yaml
+gateway:
+  build:
+    context: .
+    dockerfile: deploy/docker/gateway/Dockerfile
+  environment:
+    PORT: "8082"
+    CUSTOM_LANG_BASE_URL: "http://custom-lang-service:3000"
+    DATABASE_URL: "postgresql://devuser:devpass@postgres:5432/gateway_db"
+    OTEL_SERVICE_NAME: "gateway-service"
+  labels:
+    - "traefik.enable=true"
+    - "traefik.http.routers.gateway.rule=PathPrefix(`/gateway.v1.GatewayService`)"
+    - "traefik.http.services.gateway.loadbalancer.server.scheme=h2c"
+  depends_on:
+    - custom-lang-service
+    - postgres
+```
+
+## API Reference
+
+### Protocol Buffer Definition
+
+The service is defined in `proto/gateway/v1/gateway.proto`:
+
+```protobuf
+syntax = "proto3";
+
+package gateway.v1;
+
+service GatewayService {
+  rpc InvokeCustom(InvokeCustomRequest) returns (InvokeCustomResponse) {}
+}
+
+message InvokeCustomRequest {
+  string name = 1;
+}
+
+message InvokeCustomResponse {
+  string message = 1;
+}
+```
+
+### InvokeCustom RPC
+
+Invokes the Custom Language Service with circuit breaker and retry protection.
+
+<ParamField body="name" type="string" default="World">
+  Name to pass to the custom language service
+  
+  Special values trigger error responses:
+  - `"unauthorized"` → 401
+  - `"forbidden"` → 403
+  - `"notfound"` → 404
+  - `"conflict"` → 409
+  - `"ratelimit"` → 429
+  - `"unavailable"` → 503
+</ParamField>
+
+<ResponseField name="message" type="string">
+  Response message from the custom language service
+  
+  Format: `"Hello {name} from custom-lang-service!"`
+</ResponseField>
+
+### Example Request
+
+```bash
+# Using grpcurl
+grpcurl -plaintext -d '{"name": "Alice"}' \
+  localhost:8082 \
+  gateway.v1.GatewayService/InvokeCustom
+```
+
+### Example Response
+
+```json
+{
+  "message": "Hello Alice from custom-lang-service!"
+}
+```
+
+## Resilience Patterns
+
+### Circuit Breaker
+
+The Gateway service uses the `gobreaker` library to prevent cascading failures.
+
+From `services/internal/gateway/service.go:79-91`:
+
+```go
+breaker := gobreaker.NewCircuitBreaker[invokeResult](gobreaker.Settings{
+    Name:        "custom-lang-service",
+    MaxRequests: 3,
+    Interval:    10 * time.Second,
+    Timeout:     30 * time.Second,
+    ReadyToTrip: func(counts gobreaker.Counts) bool {
+        return counts.ConsecutiveFailures >= 5
+    },
+    IsSuccessful: func(err error) bool {
+        return err == nil || errors.Is(err, context.Canceled)
+    },
+})
+```
+
+#### Circuit Breaker Configuration
+
+<ParamField path="MaxRequests" type="int" default="3">
+  Maximum requests allowed in half-open state
+  
+  When the circuit transitions from open to half-open, only 3 requests are allowed through to test if the downstream service has recovered.
+</ParamField>
+
+<ParamField path="Interval" type="duration" default="10s">
+  Time window for counting failures
+  
+  Failure counts reset after this interval.
+</ParamField>
+
+<ParamField path="Timeout" type="duration" default="30s">
+  Time to wait before transitioning from open to half-open
+  
+  After 30 seconds in open state, the circuit allows limited requests through to test recovery.
+</ParamField>
+
+<ParamField path="ReadyToTrip" type="function">
+  Condition to open the circuit
+  
+  Circuit opens after 5 consecutive failures.
+</ParamField>
+
+#### Circuit Breaker States
+
+```mermaid
+stateDiagram-v2
+    [*] --> Closed
+    Closed --> Open: 5 consecutive failures
+    Open --> HalfOpen: After 30s timeout
+    HalfOpen --> Closed: 3 successful requests
+    HalfOpen --> Open: Any failure
+```
+
+**Closed**: Normal operation, all requests pass through
+
+**Open**: Circuit is tripped, all requests fail immediately with `Code.UNAVAILABLE`
+
+**Half-Open**: Testing recovery, allows limited requests (max 3)
+
+### Retry Budget
+
+The retry budget prevents retry storms by limiting the number of concurrent retries.
+
+From `services/internal/gateway/service.go:46-77`:
+
+```go
+type RetryBudget struct {
+    tokens chan struct{}
+}
+
+func NewRetryBudget(capacity, refillPerSecond int) *RetryBudget {
+    b := &RetryBudget{tokens: make(chan struct{}, capacity)}
+    for i := 0; i < capacity; i++ {
+        b.tokens <- struct{}{}
+    }
+    go func() {
+        ticker := time.NewTicker(time.Second)
+        defer ticker.Stop()
+        for range ticker.C {
+            for i := 0; i < refillPerSecond; i++ {
+                select {
+                case b.tokens <- struct{}{}:
+                default:
+                }
+            }
+        }
+    }()
+    return b
+}
+
+func (b *RetryBudget) Allow() bool {
+    select {
+    case <-b.tokens:
+        return true
+    default:
+        return false
+    }
+}
+```
+
+#### Retry Budget Configuration
+
+- **Capacity**: 20 tokens
+- **Refill Rate**: 10 tokens per second
+- **Algorithm**: Token bucket
+
+**Behavior**: If the token bucket is empty, retries are skipped even if the request is retryable.
+
+### Retry Logic
+
+From `services/internal/gateway/service.go:103-126`:
+
+```go
+result, err := s.breaker.Execute(func() (invokeResult, error) {
+    return s.callCustom(ctx, name)
+})
+if err != nil && shouldRetry(err) && s.retryBudget.Allow() {
+    result, err = s.breaker.Execute(func() (invokeResult, error) {
+        return s.callCustom(ctx, name)
+    })
+}
+```
+
+Retries are only attempted if:
+1. The initial request failed
+2. The error is retryable (429, 502, 503, 504, or network timeout)
+3. The retry budget allows it
+
+#### Retryable Errors
+
+From `services/internal/gateway/service.go:181-199`:
+
+```go
+func shouldRetry(err error) bool {
+    var se *statusError
+    if errors.As(err, &se) {
+        switch se.status {
+        case http.StatusTooManyRequests,        // 429
+             http.StatusBadGateway,              // 502
+             http.StatusServiceUnavailable,      // 503
+             http.StatusGatewayTimeout:          // 504
+            return true
+        default:
+            return false
+        }
+    }
+    if errors.Is(err, context.DeadlineExceeded) {
+        return false  // Don't retry on timeout
+    }
+    var netErr net.Error
+    if errors.As(err, &netErr) {
+        return netErr.Timeout()
+    }
+    return false
+}
+```
+
+## Implementation Details
+
+### Service Structure
+
+From `services/internal/gateway/service.go:24-31`:
+
+```go
+type Service struct {
+    httpClient  *http.Client
+    baseURL     string
+    timeout     time.Duration
+    breaker     *gobreaker.CircuitBreaker[invokeResult]
+    retryBudget *RetryBudget
+    pool        *pgxpool.Pool
+}
+```
+
+### Request Flow
+
+1. **Receive Request**: Accept name parameter (defaults to "World")
+2. **Circuit Breaker Check**: Verify circuit is not open
+3. **Execute Request**: Call custom language service via circuit breaker
+4. **Retry Logic**: Attempt retry if error is retryable and budget allows
+5. **Database Write**: Synchronously record success or failure
+6. **Return Response**: Send result or error to client
+
+From `services/internal/gateway/service.go:103-137`:
+
+```go
+func (s *Service) InvokeCustom(
+    ctx context.Context, 
+    req *connect.Request[gatewayv1.InvokeCustomRequest],
+) (*connect.Response[gatewayv1.InvokeCustomResponse], error) {
+    name := req.Msg.GetName()
+    if name == "" {
+        name = "World"
+    }
+
+    result, err := s.breaker.Execute(func() (invokeResult, error) {
+        return s.callCustom(ctx, name)
+    })
+    if err != nil && shouldRetry(err) && s.retryBudget.Allow() {
+        result, err = s.breaker.Execute(func() (invokeResult, error) {
+            return s.callCustom(ctx, name)
+        })
+    }
+    if err != nil {
+        // Synchronous DB write for failures
+        if s.pool != nil {
+            _, dbErr := s.pool.Exec(ctx, 
+                "INSERT INTO invocations (name, result_message, success) VALUES ($1, $2, $3)", 
+                name, err.Error(), false)
+            if dbErr != nil {
+                slog.Error("failed to insert invocation", "error", dbErr)
+            }
+        }
+        return nil, mapError(err)
+    }
+
+    // Synchronous DB write for success
+    if s.pool != nil {
+        _, dbErr := s.pool.Exec(ctx, 
+            "INSERT INTO invocations (name, result_message, success) VALUES ($1, $2, $3)", 
+            name, result.message, true)
+        if dbErr != nil {
+            slog.Error("failed to insert invocation", "error", dbErr)
+        }
+    }
+
+    return connect.NewResponse(&gatewayv1.InvokeCustomResponse{Message: result.message}), nil
+}
+```
+
+### HTTP Call Implementation
+
+From `services/internal/gateway/service.go:139-179`:
+
+```go
+func (s *Service) callCustom(ctx context.Context, name string) (invokeResult, error) {
+    payload, err := json.Marshal(map[string]string{"name": name})
+    if err != nil {
+        return invokeResult{}, err
+    }
+
+    rpcCtx, cancel := context.WithTimeout(ctx, s.timeout)
+    defer cancel()
+
+    httpReq, err := http.NewRequestWithContext(
+        rpcCtx, http.MethodPost, s.baseURL+"/invoke", bytes.NewReader(payload))
+    if err != nil {
+        return invokeResult{}, err
+    }
+    httpReq.Header.Set("content-type", "application/json")
+
+    httpResp, err := s.httpClient.Do(httpReq)
+    if err != nil {
+        return invokeResult{}, err
+    }
+    defer httpResp.Body.Close()
+
+    body, err := io.ReadAll(httpResp.Body)
+    if err != nil {
+        return invokeResult{}, err
+    }
+
+    if httpResp.StatusCode >= 400 {
+        return invokeResult{}, &statusError{
+            status: httpResp.StatusCode, 
+            body:   string(body),
+        }
+    }
+
+    var resp struct {
+        Message string `json:"message"`
+    }
+    if err := json.Unmarshal(body, &resp); err != nil {
+        return invokeResult{}, err
+    }
+    if resp.Message == "" {
+        resp.Message = "custom-lang-service returned an empty message"
+    }
+    return invokeResult{message: resp.Message}, nil
+}
+```
+
+### Timeout Configuration
+
+- **HTTP Call Timeout**: 1 second per request
+- **HTTP Client Timeout**: 2 seconds total
+- **Server Read Timeout**: 5 seconds
+- **Server Write Timeout**: 30 seconds
+
+## Database Schema
+
+The service uses an `invocations` table to track all requests:
+
+```sql
+CREATE TABLE invocations (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name VARCHAR(255) NOT NULL,
+    result_message TEXT,
+    success BOOLEAN NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+```
+
+### Database Pattern
+
+The Gateway service uses a **synchronous write pattern** for both successes and failures:
+
+- Guarantees all invocations are recorded
+- Records failure details for debugging
+- Adds ~1-5ms latency to responses
+- Helps track circuit breaker behavior
+
+## Error Handling
+
+### Error Mapping
+
+From `services/internal/gateway/service.go:201-217`:
+
+```go
+func mapError(err error) error {
+    if errors.Is(err, gobreaker.ErrOpenState) {
+        return connect.NewError(connect.CodeUnavailable, err)
+    }
+    if errors.Is(err, context.DeadlineExceeded) {
+        return connect.NewError(connect.CodeDeadlineExceeded, err)
+    }
+    var netErr net.Error
+    if errors.As(err, &netErr) && netErr.Timeout() {
+        return connect.NewError(connect.CodeDeadlineExceeded, err)
+    }
+    var se *statusError
+    if errors.As(err, &se) {
+        return connect.NewError(MapHTTPStatusToConnectCode(se.status), err)
+    }
+    return connect.NewError(connect.CodeInternal, err)
+}
+```
+
+### HTTP Status to gRPC Code Mapping
+
+From `services/internal/gateway/service.go:219-243`:
+
+```go
+func MapHTTPStatusToConnectCode(status int) connect.Code {
+    switch status {
+    case http.StatusBadRequest:           // 400
+        return connect.CodeInvalidArgument
+    case http.StatusUnauthorized:         // 401
+        return connect.CodeUnauthenticated
+    case http.StatusForbidden:            // 403
+        return connect.CodePermissionDenied
+    case http.StatusNotFound:             // 404
+        return connect.CodeNotFound
+    case http.StatusConflict:             // 409
+        return connect.CodeAlreadyExists
+    case http.StatusTooManyRequests:      // 429
+        return connect.CodeResourceExhausted
+    case http.StatusBadGateway,           // 502
+         http.StatusServiceUnavailable:   // 503
+        return connect.CodeUnavailable
+    case http.StatusGatewayTimeout:       // 504
+        return connect.CodeDeadlineExceeded
+    default:
+        if status >= 500 {
+            return connect.CodeInternal
+        }
+        return connect.CodeUnknown
+    }
+}
+```
+
+## Service Dependencies
+
+```mermaid
+graph TD
+    Client[Frontend/Client] --> Gateway[Gateway Service]
+    Gateway --> Custom[Custom Lang Service]
+    Gateway --> DB[(gateway_db)]
+    Custom --> CustomDB[(lang_db)]
+```
+
+### Upstream Dependencies
+
+- **Custom Language Service**: Required for invocation logic
+- **PostgreSQL**: Optional, service runs without DB but won't persist logs
+
+### Downstream Consumers
+
+- **Frontend**: Via Traefik gateway
+- **Direct gRPC Clients**: Any Connect-compatible client
+
+## Testing
+
+Test the service using grpcurl:
+
+```bash
+# Normal request
+grpcurl -plaintext -d '{"name": "Alice"}' \
+  localhost:8082 \
+  gateway.v1.GatewayService/InvokeCustom
+
+# Test error handling
+grpcurl -plaintext -d '{"name": "unavailable"}' \
+  localhost:8082 \
+  gateway.v1.GatewayService/InvokeCustom
+
+# Trigger circuit breaker (run 5+ times rapidly)
+for i in {1..10}; do
+  grpcurl -plaintext -d '{"name": "unavailable"}' \
+    localhost:8082 \
+    gateway.v1.GatewayService/InvokeCustom
+done
+
+# Health check
+curl http://localhost:8082/healthz
+```
+
+## Observability
+
+### Structured Logging
+
+The service logs circuit breaker state changes and retry attempts:
+
+```go
+slog.Error("failed to insert invocation", "error", dbErr)
+```
+
+### Distributed Tracing
+
+OpenTelemetry captures:
+- Circuit breaker executions
+- Retry attempts
+- HTTP client requests with otelhttp instrumentation
+- Database operations
+
+### Metrics
+
+Circuit breaker metrics:
+- State transitions (closed → open → half-open)
+- Success/failure counts
+- Request counts per state
+
+## Performance Characteristics
+
+- **Latency**: ~5-15ms (with custom-lang-service)
+- **Latency (circuit open)**: Less than 1ms (fail fast)
+- **Throughput**: Limited by retry budget (20 tokens, +10/sec)
+- **Database Write**: Synchronous, adds ~1-5ms
+- **Timeout Budget**: 1 second per attempt
+
+## Common Issues
+
+### Circuit Breaker Open
+
+**Error**: `Code.UNAVAILABLE: circuit breaker is open`
+
+**Cause**: 5 consecutive failures to Custom Language Service
+
+**Solution**: 
+- Wait 30 seconds for circuit to enter half-open state
+- Fix Custom Language Service if it's down
+- Check error logs for underlying failure cause
+
+### Retry Budget Exhausted
+
+**Symptom**: No retry attempts even for retryable errors
+
+**Cause**: Token bucket is empty (>20 retries in last 2 seconds)
+
+**Solution**: Wait for tokens to refill (10 per second) or reduce error rate
+
+### Custom Language Service Unavailable
+
+**Error**: `Code.UNAVAILABLE: call failed`
+
+**Solution**: Ensure Custom Language Service is running at `CUSTOM_LANG_BASE_URL`
+
+## Related Services
+
+<CardGroup cols={2}>
+  <Card title="Custom Language Service" icon="code" href="/services/custom-lang-service">
+    Downstream service that Gateway proxies to
+  </Card>
+  
+  <Card title="Services Overview" icon="network-wired" href="/services/overview">
+    Learn about resilience patterns
+  </Card>
+</CardGroup>

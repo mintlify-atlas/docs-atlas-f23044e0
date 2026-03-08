@@ -1,0 +1,600 @@
+---
+title: Debugging Guide
+description: Tools and commands for debugging microservices in development
+---
+
+This guide covers debugging techniques and tools for troubleshooting issues in your local development environment.
+
+## Quick Debug Commands
+
+The project provides several debugging commands in the devenv shell:
+
+<CodeGroup>
+
+```bash Kubernetes Debug
+# Check pod status and recent events
+debug-k8s
+```
+
+```bash gRPC Debug
+# Test gRPC endpoints with grpcurl
+debug-grpc
+```
+
+```bash Nix Debug
+# Verify Nix expressions are valid
+nix-check
+```
+
+</CodeGroup>
+
+## Kubernetes Debugging
+
+### Using debug-k8s
+
+The `debug-k8s` command provides a quick overview of your cluster state:
+
+```bash
+debug-k8s
+```
+
+This shows:
+- Pod status across all namespaces
+- Recent Kubernetes events (last 10)
+
+**Example output:**
+```
+=== Pod status ===
+NAMESPACE         NAME                                    READY   STATUS    RESTARTS
+microservices     greeter-service-7d8f9c8b4d-x2k9j       1/1     Running   0
+microservices     caller-service-5b6c7d8e9f-p3m4n        1/1     Running   0
+microservices     gateway-6c7d8e9f0a-q4n5o               1/1     Running   0
+
+=== Recent events ===
+5m          Normal    Scheduled    pod/greeter-service-...    Successfully assigned
+4m          Normal    Pulled       pod/greeter-service-...    Container image pulled
+4m          Normal    Created      pod/greeter-service-...    Created container
+4m          Normal    Started      pod/greeter-service-...    Started container
+```
+
+### Manual Kubernetes Debugging
+
+<AccordionGroup>
+
+<Accordion title="View pod logs">
+```bash
+# Follow logs from a specific pod
+kubectl -n microservices logs -f deploy/greeter-service
+
+# View logs from all containers in a pod
+kubectl -n microservices logs -f pod-name --all-containers
+
+# View previous container logs (after crash)
+kubectl -n microservices logs deploy/greeter-service --previous
+```
+</Accordion>
+
+<Accordion title="Describe pod status">
+```bash
+# Get detailed pod information
+kubectl -n microservices describe pod greeter-service-7d8f9c8b4d-x2k9j
+
+# Check deployment status
+kubectl -n microservices describe deploy greeter-service
+```
+</Accordion>
+
+<Accordion title="Execute commands in pod">
+```bash
+# Open a shell in the pod
+kubectl -n microservices exec -it deploy/greeter-service -- /bin/sh
+
+# Run a single command
+kubectl -n microservices exec deploy/greeter-service -- env
+```
+</Accordion>
+
+<Accordion title="Check service endpoints">
+```bash
+# List services
+kubectl -n microservices get svc
+
+# Describe service
+kubectl -n microservices describe svc greeter-service
+
+# Check endpoints
+kubectl -n microservices get endpoints greeter-service
+```
+</Accordion>
+
+<Accordion title="Port forward for testing">
+```bash
+# Forward local port to service
+kubectl -n microservices port-forward svc/greeter-service 8080:80
+
+# Forward to specific pod
+kubectl -n microservices port-forward pod/greeter-service-xxx 8080:8080
+
+# Multiple ports
+kubectl -n microservices port-forward svc/gateway 8082:8082 8083:8083
+```
+</Accordion>
+
+</AccordionGroup>
+
+## gRPC Debugging
+
+### Using debug-grpc
+
+The `debug-grpc` command tests gRPC connectivity:
+
+```bash
+debug-grpc
+```
+
+This runs:
+```bash
+# List available services on greeter
+grpcurl -plaintext localhost:8080 list
+
+# List available services on gateway
+grpcurl -plaintext localhost:8082 list
+```
+
+**Example output:**
+```
+=== Greeter gRPC check ===
+greeter.v1.GreeterService
+grpc.health.v1.Health
+grpc.reflection.v1alpha.ServerReflection
+
+=== Gateway gRPC check ===
+gateway.v1.GatewayService
+grpc.health.v1.Health
+grpc.reflection.v1alpha.ServerReflection
+```
+
+### Manual grpcurl Usage
+
+<Steps>
+
+<Step title="List available services">
+```bash
+grpcurl -plaintext localhost:8080 list
+```
+</Step>
+
+<Step title="List methods in a service">
+```bash
+grpcurl -plaintext localhost:8080 list greeter.v1.GreeterService
+```
+
+**Output:**
+```
+greeter.v1.GreeterService.Greet
+```
+</Step>
+
+<Step title="Describe a method">
+```bash
+grpcurl -plaintext localhost:8080 describe greeter.v1.GreeterService.Greet
+```
+
+**Output:**
+```
+greeter.v1.GreeterService.Greet is a method:
+rpc Greet ( .greeter.v1.GreetRequest ) returns ( .greeter.v1.GreetResponse );
+```
+</Step>
+
+<Step title="Describe message types">
+```bash
+grpcurl -plaintext localhost:8080 describe greeter.v1.GreetRequest
+```
+
+**Output:**
+```
+greeter.v1.GreetRequest is a message:
+message GreetRequest {
+  string name = 1;
+}
+```
+</Step>
+
+<Step title="Call a method with JSON">
+```bash
+grpcurl -plaintext -d '{"name": "World"}' \
+  localhost:8080 greeter.v1.GreeterService/Greet
+```
+
+**Output:**
+```json
+{
+  "message": "Hello World from greeter-service!",
+  "externalStatus": 200,
+  "externalBodyLength": 42
+}
+```
+</Step>
+
+<Step title="Call with headers">
+```bash
+grpcurl -plaintext \
+  -H "authorization: Bearer eyJhbGc..." \
+  -d '{"name": "Authenticated"}' \
+  localhost:8080 greeter.v1.GreeterService/Greet
+```
+</Step>
+
+</Steps>
+
+### Common grpcurl Examples
+
+<CodeGroup>
+
+```bash Greeter Service
+# Basic greet
+grpcurl -plaintext -d '{"name": "Alice"}' \
+  localhost:8080 greeter.v1.GreeterService/Greet
+
+# Empty name (should default to "World")
+grpcurl -plaintext -d '{}' \
+  localhost:8080 greeter.v1.GreeterService/Greet
+```
+
+```bash Gateway Service
+# Invoke custom language service
+grpcurl -plaintext -d '{"name": "Gateway"}' \
+  localhost:8082 gateway.v1.GatewayService/InvokeCustom
+
+# List available methods
+grpcurl -plaintext localhost:8082 list gateway.v1.GatewayService
+```
+
+```bash Caller Service
+# Call external API
+grpcurl -plaintext -d '{"url": "https://httpbin.org/get"}' \
+  localhost:8081 caller.v1.CallerService/CallExternal
+```
+
+```bash Via Traefik (port 30081)
+# Call through API gateway
+grpcurl -plaintext -d '{"name": "Traefik"}' \
+  localhost:30081 greeter.v1.GreeterService/Greet
+```
+
+</CodeGroup>
+
+## Service-Specific Debugging
+
+### Go Services
+
+<AccordionGroup>
+
+<Accordion title="View service logs">
+```bash
+# Docker Compose
+docker compose logs -f greeter
+
+# Kubernetes
+kubectl -n microservices logs -f deploy/greeter-service
+```
+</Accordion>
+
+<Accordion title="Check service health">
+```bash
+# Direct to service
+curl http://localhost:8080/healthz
+
+# Via Traefik
+curl http://localhost:30081/healthz
+```
+</Accordion>
+
+<Accordion title="Verify environment variables">
+```bash
+# Docker Compose
+docker compose exec greeter env
+
+# Kubernetes
+kubectl -n microservices exec deploy/greeter-service -- env
+```
+</Accordion>
+
+<Accordion title="Test with delve debugger">
+Add to docker-compose.yml:
+```yaml
+greeter:
+  command: ["dlv", "debug", "--headless", "--listen=:2345", "--api-version=2"]
+  ports:
+    - "2345:2345"
+```
+
+Connect with your IDE or:
+```bash
+dlv connect localhost:2345
+```
+</Accordion>
+
+</AccordionGroup>
+
+### Node.js Services
+
+<AccordionGroup>
+
+<Accordion title="View service logs">
+```bash
+# Docker Compose
+docker compose logs -f auth-service
+
+# Kubernetes
+kubectl -n microservices logs -f deploy/auth-service
+```
+</Accordion>
+
+<Accordion title="Check service health">
+```bash
+curl http://localhost:8090/healthz
+```
+</Accordion>
+
+<Accordion title="Test authentication flow">
+```bash
+# Login
+TOKEN=$(curl -s -X POST http://localhost:8090/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email":"demo@example.com","password":"password"}' \
+  | jq -r '.token')
+
+echo "Token: $TOKEN"
+
+# Verify token
+curl http://localhost:8090/verify \
+  -H "Authorization: Bearer $TOKEN"
+```
+</Accordion>
+
+<Accordion title="Enable Node.js inspector">
+Add to docker-compose.yml:
+```yaml
+auth-service:
+  command: ["node", "--inspect=0.0.0.0:9229", "server.js"]
+  ports:
+    - "9229:9229"
+```
+
+Connect with Chrome DevTools:
+```
+chrome://inspect
+```
+</Accordion>
+
+</AccordionGroup>
+
+## Docker Compose Debugging
+
+<CodeGroup>
+
+```bash Container Status
+# List running containers
+docker compose ps
+
+# View resource usage
+docker compose stats
+
+# View container details
+docker compose ps greeter
+```
+
+```bash Logs
+# Follow all service logs
+docker compose logs -f
+
+# Follow specific service
+docker compose logs -f greeter
+
+# Last 100 lines
+docker compose logs --tail=100 greeter
+
+# Logs since timestamp
+docker compose logs --since 2024-03-08T10:00:00 greeter
+```
+
+```bash Execute Commands
+# Open shell in container
+docker compose exec greeter /bin/sh
+
+# Run single command
+docker compose exec greeter env
+
+# As different user
+docker compose exec -u root greeter /bin/sh
+```
+
+```bash Restart Services
+# Restart single service
+docker compose restart greeter
+
+# Restart all services
+docker compose restart
+
+# Recreate service
+docker compose up -d --force-recreate greeter
+```
+
+</CodeGroup>
+
+## Tilt Debugging
+
+### Tilt Dashboard
+
+Access the Tilt UI at http://localhost:10350
+
+The dashboard shows:
+- Build status for each service
+- Pod status and logs
+- Resource dependencies
+- Error messages and warnings
+
+### Tilt Commands
+
+```bash
+# View Tilt logs
+tilt logs
+
+# Logs for specific resource
+tilt logs greeter-service
+
+# Trigger rebuild
+tilt trigger greeter-service
+
+# Disable resource
+tilt disable greeter-service
+
+# Enable resource
+tilt enable greeter-service
+
+# Get resource status
+tilt get all
+```
+
+## Common Issues and Solutions
+
+<AccordionGroup>
+
+<Accordion title="Pod stuck in CrashLoopBackOff">
+**Check logs:**
+```bash
+kubectl -n microservices logs deploy/greeter-service --previous
+```
+
+**Common causes:**
+- Missing environment variables
+- Port already in use
+- Failed health check
+- Panic in Go code
+
+**Solution:**
+```bash
+# Check pod events
+kubectl -n microservices describe pod <pod-name>
+
+# Verify environment
+kubectl -n microservices get deploy greeter-service -o yaml | grep -A 20 env:
+```
+</Accordion>
+
+<Accordion title="grpcurl connection refused">
+**Symptoms:**
+```
+Failed to dial target host "localhost:8080": context deadline exceeded
+```
+
+**Check service is running:**
+```bash
+# Docker Compose
+docker compose ps greeter
+
+# Kubernetes with port-forward
+kubectl -n microservices port-forward svc/greeter-service 8080:80
+```
+
+**Verify port:**
+```bash
+# Check what's listening
+lsof -i :8080
+netstat -an | grep 8080
+```
+</Accordion>
+
+<Accordion title="Service can't reach other services">
+**Check network:**
+```bash
+# Docker Compose - verify network
+docker compose exec greeter ping caller
+
+# Kubernetes - verify service discovery
+kubectl -n microservices exec deploy/greeter-service -- nslookup caller-service
+```
+
+**Verify service endpoints:**
+```bash
+kubectl -n microservices get endpoints
+```
+</Accordion>
+
+<Accordion title="gen-manifests fails">
+**Error: file not found**
+
+**Solution:** Git add new files (Nix only sees tracked files)
+```bash
+git add deploy/k8s/my-service.nix
+git add proto/my-service/
+```
+
+**Error: chartHash mismatch**
+
+**Solution:**
+```bash
+fix-chart-hash
+```
+</Accordion>
+
+<Accordion title="Traefik routing not working">
+**Check Traefik dashboard:**
+- Docker Compose: http://localhost:8080 (if enabled)
+- Kubernetes: `kubectl -n microservices port-forward svc/traefik 8080:80`
+
+**Verify labels:**
+```bash
+# Docker Compose
+docker compose config | grep -A 10 labels
+
+# Kubernetes
+kubectl -n microservices get ingress
+```
+
+**Test without Traefik:**
+```bash
+# Port-forward directly to service
+kubectl -n microservices port-forward svc/greeter-service 8080:80
+grpcurl -plaintext localhost:8080 list
+```
+</Accordion>
+
+</AccordionGroup>
+
+## Monitoring and Observability
+
+### Accessing Monitoring Tools
+
+When running with `full-bootstrap`:
+
+<CardGroup cols={2}>
+  <Card title="Grafana" icon="chart-line">
+    **URL:** http://localhost:30300  
+    **Credentials:** admin / admin  
+    View metrics, logs (Loki), and traces (Tempo)
+  </Card>
+
+  <Card title="Prometheus" icon="fire">
+    **URL:** http://localhost:30090  
+    Query raw metrics and check targets
+  </Card>
+
+  <Card title="Hubble UI" icon="network-wired">
+    **URL:** http://localhost:31235  
+    Visualize network flows between services
+  </Card>
+
+  <Card title="Tilt Dashboard" icon="gauge">
+    **URL:** http://localhost:10350  
+    Build status, logs, and resource management
+  </Card>
+</CardGroup>
+
+## See Also
+
+- [Testing Guide](/guides/testing) - Test your services before debugging
+- [Adding a Go Service](/guides/adding-go-service) - Understand Go service structure
+- [Adding a Node.js Service](/guides/adding-nodejs-service) - Understand Node.js service structure

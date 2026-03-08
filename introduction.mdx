@@ -1,0 +1,173 @@
+---
+title: Introduction
+description: Welcome to the Microservices App - a modern, production-ready platform built with Go, Node.js, and React
+---
+
+<img
+  className="block dark:hidden"
+  src="/images/hero-light.png"
+  alt="Microservices Platform"
+/>
+<img
+  className="hidden dark:block"
+  src="/images/hero-dark.png"
+  alt="Microservices Platform"
+/>
+
+## Overview
+
+Microservices App is a comprehensive microservices architecture demonstration platform that showcases modern cloud-native development practices. Built with a polyglot technology stack, it demonstrates real-world patterns for building, deploying, and observing distributed systems.
+
+This platform combines **Go services** with connect-go/gRPC, **Node.js services** with Express, and a **React 19** frontend with type-safe API communication via Protocol Buffers.
+
+## Key Features
+
+<CardGroup cols={2}>
+  <Card
+    title="Type-Safe Communication"
+    icon="shield-check"
+    color="#0ea5e9"
+  >
+    Protocol Buffers with connect-go and connect-query ensure end-to-end type safety from backend to frontend
+  </Card>
+  <Card
+    title="Full Observability Stack"
+    icon="chart-line"
+    color="#38bdf8"
+  >
+    Integrated monitoring with Prometheus, Grafana, Loki, and Tempo for comprehensive system insights
+  </Card>
+  <Card
+    title="Cloud-Native Ready"
+    icon="cloud"
+    color="#0284c7"
+  >
+    Kubernetes-native deployment with Tilt for local development and nixidy for infrastructure as code
+  </Card>
+  <Card
+    title="Developer Experience"
+    icon="code"
+    color="#0ea5e9"
+  >
+    Nix-powered development environment with automatic dependency management and consistent tooling
+  </Card>
+</CardGroup>
+
+## Technology Stack
+
+### Backend Services
+
+<CardGroup cols={2}>
+  <Card title="Go Microservices" icon="golang">
+    - **Greeter Service** - Demonstrates service-to-service calls and external API integration
+    - **Caller Service** - HTTP client service for external API calls
+    - **Gateway Service** - API gateway with custom language service integration
+    - **Framework**: connect-go (gRPC-compatible)
+  </Card>
+  <Card title="Node.js Services" icon="node">
+    - **Auth Service** - JWT authentication with bcrypt password hashing
+    - **Custom Lang Service** - Custom language processing service
+    - **Framework**: Express 5
+    - **Testing**: Vitest
+  </Card>
+</CardGroup>
+
+### Frontend & Infrastructure
+
+<CardGroup cols={2}>
+  <Card title="Frontend" icon="react">
+    - **React 19** with TypeScript
+    - **Vite** for blazing-fast HMR
+    - **connect-query** + TanStack Query for type-safe API calls
+    - **MSW** for API mocking in development
+  </Card>
+  <Card title="Infrastructure" icon="layer-group">
+    - **PostgreSQL 17** for data persistence
+    - **Traefik v3** as reverse proxy and API gateway
+    - **Docker Compose** for local development
+    - **Tilt** + Kind for Kubernetes development
+  </Card>
+</CardGroup>
+
+## Architecture Highlights
+
+```mermaid
+graph TB
+    Client[React Frontend]
+    Traefik[Traefik v3<br/>API Gateway]
+    
+    Greeter[Greeter Service<br/>Go + connect-go]
+    Caller[Caller Service<br/>Go + connect-go]
+    Gateway[Gateway Service<br/>Go + connect-go]
+    Auth[Auth Service<br/>Node.js + Express]
+    Custom[Custom Lang Service<br/>Node.js + Express]
+    
+    DB[(PostgreSQL 17)]
+    External[External APIs]
+    
+    Client --> Traefik
+    Traefik --> Greeter
+    Traefik --> Gateway
+    Traefik --> Auth
+    
+    Greeter --> Caller
+    Caller --> External
+    Gateway --> Custom
+    
+    Greeter --> DB
+    Caller --> DB
+    Gateway --> DB
+    Auth --> DB
+    Custom --> DB
+```
+
+## Development Features
+
+<Note>
+  **Nix-Powered Development**: All dependencies (Go, Node.js, kubectl, buf, tilt, etc.) are automatically installed via Nix when you run `direnv allow`.
+</Note>
+
+<CardGroup cols={3}>
+  <Card title="Code Generation" icon="wand-magic-sparkles">
+    Protocol Buffers with `buf generate` creates type-safe clients for Go and TypeScript
+  </Card>
+  <Card title="Hot Reload" icon="rotate">
+    Tilt provides live updates for Kubernetes deployments without rebuilding containers
+  </Card>
+  <Card title="Pre-commit Hooks" icon="git-alt">
+    Automatic formatting, linting, and testing with golangci-lint, Biome, and treefmt
+  </Card>
+</CardGroup>
+
+## Use Cases
+
+This platform is ideal for:
+
+- **Learning microservices patterns** - Service discovery, inter-service communication, API gateways
+- **Exploring observability** - Distributed tracing, metrics collection, log aggregation
+- **Understanding Protocol Buffers** - Type-safe API contracts across multiple languages
+- **Kubernetes development** - Local k8s workflows with Tilt and Kind
+- **Building production systems** - Reference architecture for cloud-native applications
+
+## What's Next?
+
+<CardGroup cols={2}>
+  <Card
+    title="Quick Start"
+    icon="rocket"
+    href="/quickstart"
+  >
+    Get the platform running locally in minutes
+  </Card>
+  <Card
+    title="Architecture Deep Dive"
+    icon="sitemap"
+    href="/architecture"
+  >
+    Understand the system design and communication patterns
+  </Card>
+</CardGroup>
+
+<Info>
+  **GitHub Repository**: [hackz-megalo-cup/microservices-app](https://github.com/hackz-megalo-cup/microservices-infra)
+</Info>

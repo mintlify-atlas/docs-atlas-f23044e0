@@ -1,0 +1,367 @@
+---
+title: "Auth Service API"
+description: "REST API reference for the authentication service"
+---
+
+## Overview
+
+The Auth Service provides user authentication and authorization using JWT tokens signed with RSA keys. It supports user registration, login, and token verification.
+
+## Authentication Flow
+
+1. **Signup** - Register a new user with email and password
+2. **Login** - Authenticate and receive a JWT token
+3. **Verify** - Validate JWT tokens for protected resources
+
+## Base URL
+
+```
+http://auth-service:3000
+```
+
+---
+
+## Endpoints
+
+### Health Check
+
+<RequestExample>
+```bash GET /healthz
+curl -X GET http://auth-service:3000/healthz
+```
+</RequestExample>
+
+<ResponseExample>
+```json 200 OK
+ok
+```
+
+```json 503 Service Unavailable
+{
+  "error": "db health check failed"
+}
+```
+</ResponseExample>
+
+Checks the health status of the auth service and database connection.
+
+**Response Codes:**
+- `200` - Service is healthy
+- `503` - Database health check failed
+
+---
+
+### Get JWKS (JSON Web Key Set)
+
+<RequestExample>
+```bash GET /.well-known/jwks.json
+curl -X GET http://auth-service:3000/.well-known/jwks.json
+```
+</RequestExample>
+
+<ResponseExample>
+```json 200 OK
+{
+  "keys": [
+    {
+      "kty": "RSA",
+      "use": "sig",
+      "alg": "RS256",
+      "kid": "abc123...",
+      "n": "xGOr...",
+      "e": "AQAB"
+    }
+  ]
+}
+```
+</ResponseExample>
+
+Returns the public keys used to verify JWT tokens. Used for validating tokens signed by this service.
+
+<ResponseField name="keys" type="array" required>
+  Array of JSON Web Keys
+  
+  <ResponseField name="kty" type="string">
+    Key type (RSA)
+  </ResponseField>
+  
+  <ResponseField name="use" type="string">
+    Public key use (sig for signature)
+  </ResponseField>
+  
+  <ResponseField name="alg" type="string">
+    Algorithm (RS256)
+  </ResponseField>
+  
+  <ResponseField name="kid" type="string">
+    Key ID for identifying the signing key
+  </ResponseField>
+  
+  <ResponseField name="n" type="string">
+    RSA modulus
+  </ResponseField>
+  
+  <ResponseField name="e" type="string">
+    RSA public exponent
+  </ResponseField>
+</ResponseField>
+
+---
+
+### Register User
+
+<RequestExample>
+```bash POST /auth/register
+curl -X POST http://auth-service:3000/auth/register \
+  -H "Content-Type: application/json" \
+  -d '{
+    "email": "user@example.com",
+    "password": "SecurePass123!"
+  }'
+```
+</RequestExample>
+
+<ResponseExample>
+```json 201 Created
+{
+  "id": 1,
+  "email": "user@example.com",
+  "role": "user"
+}
+```
+
+```json 400 Bad Request
+{
+  "error": "email and password are required"
+}
+```
+
+```json 409 Conflict
+{
+  "error": "email already exists"
+}
+```
+
+```json 500 Internal Server Error
+{
+  "error": "internal server error"
+}
+```
+
+```json 503 Service Unavailable
+{
+  "error": "database not configured"
+}
+```
+</ResponseExample>
+
+Creates a new user account. Passwords are hashed using bcrypt before storage.
+
+<ParamField body="email" type="string" required>
+  User's email address (must be unique)
+</ParamField>
+
+<ParamField body="password" type="string" required>
+  User's password (will be hashed with bcrypt)
+</ParamField>
+
+<ResponseField name="id" type="integer">
+  Unique user ID
+</ResponseField>
+
+<ResponseField name="email" type="string">
+  User's email address
+</ResponseField>
+
+<ResponseField name="role" type="string">
+  User's role (default: "user")
+</ResponseField>
+
+**Response Codes:**
+- `201` - User created successfully
+- `400` - Missing required fields
+- `409` - Email already exists
+- `500` - Server error
+- `503` - Database not configured
+
+---
+
+### Login
+
+<RequestExample>
+```bash POST /auth/login
+curl -X POST http://auth-service:3000/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{
+    "email": "user@example.com",
+    "password": "SecurePass123!"
+  }'
+```
+</RequestExample>
+
+<ResponseExample>
+```json 200 OK
+{
+  "token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImFiYzEyMyJ9..."
+}
+```
+
+```json 400 Bad Request
+{
+  "error": "email and password are required"
+}
+```
+
+```json 401 Unauthorized
+{
+  "error": "invalid email or password"
+}
+```
+
+```json 500 Internal Server Error
+{
+  "error": "internal server error"
+}
+```
+</ResponseExample>
+
+Authenticates a user and returns a JWT token. The token is valid for 24 hours and is signed using RS256 algorithm.
+
+<ParamField body="email" type="string" required>
+  User's email address
+</ParamField>
+
+<ParamField body="password" type="string" required>
+  User's password
+</ParamField>
+
+<ResponseField name="token" type="string">
+  JWT token signed with RS256 algorithm. Contains claims:
+  - `sub` - User ID (or email if database unavailable)
+  - `role` - User's role
+  - `iss` - Issuer (auth-service)
+  - `exp` - Expiration time (24 hours)
+  - `kid` - Key ID for verification
+</ResponseField>
+
+**Response Codes:**
+- `200` - Login successful, token returned
+- `400` - Missing required fields
+- `401` - Invalid credentials
+- `500` - Server error
+
+**Note:** If the database is not configured, a simplified token is issued with the email as the subject.
+
+---
+
+### Verify Token
+
+<RequestExample>
+```bash GET /verify
+curl -X GET http://auth-service:3000/verify \
+  -H "Authorization: Bearer eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImFiYzEyMyJ9..."
+```
+</RequestExample>
+
+<ResponseExample>
+```json 200 OK
+{
+  "ok": true,
+  "userId": "1"
+}
+```
+
+```json 401 Unauthorized
+{
+  "error": "missing bearer token"
+}
+```
+
+```json 401 Unauthorized
+{
+  "error": "invalid token"
+}
+```
+</ResponseExample>
+
+Validates a JWT token and returns the user ID. Sets the `X-User-Id` header in the response.
+
+<ParamField header="Authorization" type="string" required>
+  Bearer token in the format: `Bearer <token>`
+</ParamField>
+
+<ResponseField name="ok" type="boolean">
+  Always true for successful verification
+</ResponseField>
+
+<ResponseField name="userId" type="string">
+  User ID extracted from the token's `sub` claim
+</ResponseField>
+
+**Response Headers:**
+- `X-User-Id` - User ID from the token
+
+**Response Codes:**
+- `200` - Token is valid
+- `401` - Missing or invalid token
+
+**Token Validation:**
+- Algorithm must be RS256
+- Issuer must be "auth-service"
+- Token must not be expired
+- Signature must be valid
+
+---
+
+## JWT Token Structure
+
+Tokens issued by the auth service contain the following claims:
+
+```json
+{
+  "sub": "1",              // User ID (subject)
+  "role": "user",          // User role
+  "iss": "auth-service",   // Issuer
+  "exp": 1234567890,       // Expiration timestamp
+  "iat": 1234567890        // Issued at timestamp
+}
+```
+
+The token header includes:
+
+```json
+{
+  "alg": "RS256",          // Algorithm
+  "typ": "JWT",            // Token type
+  "kid": "abc123..."       // Key ID for verification
+}
+```
+
+---
+
+## Error Handling
+
+All error responses follow this format:
+
+```json
+{
+  "error": "error description"
+}
+```
+
+Common HTTP status codes:
+- `400` - Bad Request (missing or invalid parameters)
+- `401` - Unauthorized (authentication failed)
+- `409` - Conflict (duplicate email)
+- `500` - Internal Server Error
+- `503` - Service Unavailable (database issues)
+
+---
+
+## Security Notes
+
+1. **Password Hashing**: All passwords are hashed using bcrypt with 10 salt rounds
+2. **Token Signing**: JWT tokens are signed using RSA-SHA256 (RS256)
+3. **Token Expiration**: Tokens expire after 24 hours
+4. **Key Management**: RSA key pairs are generated at startup (development mode). In production, keys should be loaded from Kubernetes Secrets
+5. **CORS**: Cross-Origin Resource Sharing is enabled for all origins

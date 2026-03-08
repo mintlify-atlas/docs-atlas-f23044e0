@@ -1,0 +1,203 @@
+---
+title: Services Overview
+description: Architecture and overview of all microservices in the application
+---
+
+## Architecture
+
+The microservices-app consists of 6 independent services that communicate via gRPC (using Connect protocol) and REST APIs. The architecture is designed to demonstrate various microservice patterns including service-to-service communication, circuit breakers, retry budgets, and both synchronous and asynchronous database patterns.
+
+## Service Catalog
+
+<CardGroup cols={2}>
+  <Card title="Greeter Service" icon="wave" href="/services/greeter">
+    Go-based gRPC service that orchestrates calls to external APIs via the Caller service
+  </Card>
+  
+  <Card title="Caller Service" icon="phone" href="/services/caller">
+    Go-based gRPC service that makes HTTP calls to external URLs
+  </Card>
+  
+  <Card title="Gateway Service" icon="gateway" href="/services/gateway">
+    Go-based gRPC service with circuit breaker and retry logic for custom language service
+  </Card>
+  
+  <Card title="Auth Service" icon="lock" href="/services/auth-service">
+    Node.js REST API providing JWT-based authentication with RSA signing
+  </Card>
+  
+  <Card title="Custom Language Service" icon="code" href="/services/custom-lang-service">
+    Node.js REST API for custom invocation logic with configurable response codes
+  </Card>
+</CardGroup>
+
+## Technology Stack
+
+### Go Services (greeter, caller, gateway)
+
+- **Framework**: Connect-Go (gRPC-compatible protocol)
+- **HTTP/2**: h2c handler for efficient communication
+- **Database**: PostgreSQL via pgx/v5
+- **Observability**: OpenTelemetry with automatic tracing
+- **Protocol**: Protocol Buffers for service definitions
+
+### Node.js Services (auth-service, custom-lang-service)
+
+- **Framework**: Express
+- **Database**: PostgreSQL via pg driver
+- **Authentication**: JWT with RSA-256 signing
+- **Observability**: OpenTelemetry instrumentation
+
+## Service Communication
+
+```mermaid
+graph LR
+    Client[Frontend/Client] --> Traefik[Traefik Gateway]
+    Traefik --> Greeter[Greeter Service]
+    Traefik --> Gateway[Gateway Service]
+    Traefik --> Auth[Auth Service]
+    
+    Greeter --> Caller[Caller Service]
+    Greeter --> External[External API]
+    Caller --> External
+    
+    Gateway --> Custom[Custom Lang Service]
+    
+    Greeter --> DB1[(greeter_db)]
+    Caller --> DB2[(caller_db)]
+    Gateway --> DB3[(gateway_db)]
+    Auth --> DB4[(auth_db)]
+    Custom --> DB5[(lang_db)]
+```
+
+## Database Architecture
+
+Each service has its own PostgreSQL database following the database-per-service pattern:
+
+| Service | Database | Pattern | Purpose |
+|---------|----------|---------|----------|
+| Greeter | `greeter_db` | Synchronous writes | Stores greeting logs with external API status |
+| Caller | `caller_db` | Asynchronous writes | Logs external API calls (fire-and-forget) |
+| Gateway | `gateway_db` | Synchronous writes | Records invocation history including failures |
+| Auth | `auth_db` | Synchronous writes | User accounts and credentials |
+| Custom Lang | `lang_db` | Synchronous writes | Execution logs |
+
+## Service Patterns
+
+### Synchronous DB Pattern (Greeter, Gateway, Auth, Custom Lang)
+
+Database writes complete before sending the response. Guarantees data persistence but adds latency.
+
+```go
+// From greeter service
+if s.pool != nil {
+    _, dbErr := s.pool.Exec(ctx, 
+        "INSERT INTO greetings (name, message, external_status) VALUES ($1, $2, $3)", 
+        name, msg, callerResp.Msg.GetStatusCode())
+    if dbErr != nil {
+        slog.Error("failed to insert greeting", "error", dbErr)
+    }
+}
+return resp, nil
+```
+
+### Asynchronous DB Pattern (Caller)
+
+Database writes happen in a goroutine after returning the response. Lower latency but risk of data loss.
+
+```go
+// From caller service
+if s.pool != nil {
+    capturedURL := targetURL
+    go func() {
+        _, err := s.pool.Exec(context.Background(), 
+            "INSERT INTO call_logs (url, status_code, body_length) VALUES ($1, $2, $3)", 
+            capturedURL, statusCode, bodyLength)
+        if err != nil {
+            slog.Error("failed to insert call log", "error", err)
+        }
+    }()
+}
+```
+
+### Circuit Breaker Pattern (Gateway)
+
+The Gateway service uses the `gobreaker` library to prevent cascading failures:
+
+- **Max Requests**: 3 requests allowed in half-open state
+- **Timeout**: 30 seconds before transitioning to half-open
+- **Trip Threshold**: 5 consecutive failures
+- **Interval**: 10 seconds for counting failures
+
+### Retry Budget Pattern (Gateway)
+
+Limits retry attempts to prevent retry storms:
+
+- **Capacity**: 20 tokens
+- **Refill Rate**: 10 tokens per second
+- **Retryable Errors**: 429, 502, 503, 504, network timeouts
+
+## Common Configuration
+
+All services support these standard environment variables:
+
+<ParamField path="PORT" type="string" default="varies">
+  HTTP server port (8080 for greeter, 8081 for caller, 8082 for gateway, 8090 for auth, 3000 for custom-lang)
+</ParamField>
+
+<ParamField path="DATABASE_URL" type="string">
+  PostgreSQL connection string. Services run without DB if not provided.
+  
+  Format: `postgresql://user:pass@host:port/dbname`
+</ParamField>
+
+<ParamField path="OTEL_EXPORTER_OTLP_ENDPOINT" type="string">
+  OpenTelemetry collector endpoint for traces and metrics
+</ParamField>
+
+<ParamField path="OTEL_SERVICE_NAME" type="string">
+  Service name for OpenTelemetry spans and metrics
+</ParamField>
+
+## Health Checks
+
+All services expose a `/healthz` endpoint:
+
+- Returns `200 OK` if service is healthy
+- Returns `503 Service Unavailable` if database health check fails
+- Go services: Check database ping
+- Node.js services: Execute `SELECT 1` query
+
+## Development Ports
+
+When running locally via Docker Compose:
+
+| Service | Internal Port | External Access |
+|---------|--------------|------------------|
+| Traefik | 80 | localhost:30081 |
+| Greeter | 8080 | via Traefik |
+| Caller | 8081 | internal only |
+| Gateway | 8082 | via Traefik |
+| Auth | 8090 | via Traefik |
+| Custom Lang | 3000 | internal only |
+| PostgreSQL | 5432 | localhost:5432 |
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Greeter Service" icon="wave" href="/services/greeter">
+    Learn about the main greeting service
+  </Card>
+  
+  <Card title="Gateway Service" icon="gateway" href="/services/gateway">
+    Explore circuit breaker patterns
+  </Card>
+  
+  <Card title="Auth Service" icon="lock" href="/services/auth-service">
+    Implement authentication
+  </Card>
+  
+  <Card title="Deployment" icon="rocket" href="/deployment/docker-compose">
+    Deploy the services
+  </Card>
+</CardGroup>

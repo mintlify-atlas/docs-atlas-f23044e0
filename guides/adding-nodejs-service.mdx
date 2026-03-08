@@ -1,0 +1,393 @@
+---
+title: Adding a Node.js Microservice
+description: Step-by-step guide to add a new Node.js microservice to the project
+---
+
+This guide walks you through adding a custom Node.js microservice that doesn't use gRPC/Protocol Buffers. These services are ideal for REST APIs, specialized integrations, or when you need npm packages not available in Go.
+
+## Prerequisites
+
+- Development environment set up with `direnv allow`
+- Node.js 24+ installed (provided by devenv)
+- Docker Compose or Tilt running (for testing)
+
+## Using the new-service Command
+
+The `new-service custom` command scaffolds a Node.js microservice with Express.js boilerplate.
+
+<Steps>
+
+<Step title="Generate the service scaffold">
+
+Run the command with your service name and optional port:
+
+```bash
+new-service custom <service-name> [port]
+```
+
+**Examples:**
+
+```bash
+# Generate a service on default port 8080
+new-service custom custom-lang-service
+
+# Generate a service on port 3001
+new-service custom webhook-service 3001
+```
+
+<Note>
+Service names must be in kebab-case (e.g., `webhook-service`, not `WebhookService` or `webhook_service`).
+</Note>
+
+This creates:
+- `node-services/<service-name>/server.js` - Express server implementation
+- `node-services/<service-name>/package.json` - NPM package definition
+- `deploy/docker/<service-name>/Dockerfile` - Production Dockerfile
+- `deploy/k8s/<service-name>.nix` - Kubernetes manifest module
+
+</Step>
+
+<Step title="Install dependencies">
+
+Navigate to your service directory and install dependencies:
+
+```bash
+cd node-services/<service-name>
+npm install
+```
+
+Add any additional packages you need:
+
+```bash
+npm install axios
+npm install --save-dev vitest supertest
+```
+
+</Step>
+
+<Step title="Implement your service logic">
+
+Edit `node-services/<service-name>/server.js` to add your routes and business logic.
+
+**Example structure:**
+
+```javascript
+import express from 'express';
+
+const app = express();
+const PORT = process.env.PORT || 3000;
+
+app.use(express.json());
+
+// Health check endpoint (required)
+app.get('/healthz', (req, res) => {
+  res.json({ status: 'ok' });
+});
+
+// Your custom routes
+app.post('/api/webhook', async (req, res) => {
+  try {
+    const { payload } = req.body;
+    // Process webhook
+    res.json({ received: true });
+  } catch (error) {
+    console.error('Webhook error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+app.listen(PORT, () => {
+  console.log(`Service listening on port ${PORT}`);
+});
+
+export default app;
+```
+
+<Info>
+Refer to existing services like `node-services/auth-service` or `node-services/custom-lang-service` for complete examples.
+</Info>
+
+</Step>
+
+<Step title="Add to docker-compose.yml">
+
+Add your service to `docker-compose.yml`:
+
+```yaml
+webhook-service:
+  build:
+    context: .
+    dockerfile: deploy/docker/webhook-service/Dockerfile
+  environment:
+    PORT: "3001"
+    NODE_ENV: "development"
+  labels:
+    - "traefik.enable=true"
+    - "traefik.http.routers.webhook-service.rule=PathPrefix(`/webhook`)"
+    - "traefik.http.routers.webhook-service.entrypoints=web"
+    - "traefik.http.routers.webhook-service.priority=100"
+    - "traefik.http.routers.webhook-service.middlewares=cors@file,rate-limit@file"
+    - "traefik.http.services.webhook-service.loadbalancer.server.port=3001"
+  networks:
+    - app
+```
+
+<Note>
+Unlike Go services, Node.js services typically use HTTP (not h2c) and REST-style path routing.
+</Note>
+
+</Step>
+
+<Step title="Add to Kubernetes manifests (nixidy)">
+
+Add the import to `deploy/nixidy/env/local.nix`:
+
+```nix
+imports = [
+  # ... existing imports
+  ../../k8s/webhook-service.nix
+];
+```
+
+</Step>
+
+<Step title="Update Tiltfile">
+
+Add your service to the `Tiltfile`:
+
+**1. Add to gen-manifests deps:**
+
+```python
+local_resource(
+    'gen-manifests',
+    cmd='bash scripts/gen-manifests.sh',
+    deps=[
+        # ... existing deps
+        'deploy/k8s/webhook-service.nix',
+    ],
+    # ...
+)
+```
+
+**2. Add manifest collection:**
+
+```python
+manifests += find_yaml('deploy/manifests/webhook-service')
+```
+
+**3. Add docker_build configuration:**
+
+```python
+docker_build(
+    'webhook-service',
+    context='.',
+    dockerfile='deploy/docker/webhook-service/Dockerfile',
+    live_update=[
+        sync('node-services/webhook-service', '/app'),
+        run('cd /app && npm install', trigger='node-services/webhook-service/package.json'),
+    ],
+)
+```
+
+**4. Add k8s_resource configuration:**
+
+```python
+if manifests:
+    # ... existing resources
+    
+    webhook_service_deps = cluster_bootstrap_deps + ['gen-manifests']
+    k8s_resource('webhook-service', port_forwards=3001, resource_deps=webhook_service_deps)
+```
+
+</Step>
+
+<Step title="Git add new files (CRITICAL for Nix)">
+
+<Warning>
+**CRITICAL:** Nix can only reference files that are tracked in the git tree. You must run `git add` before generating manifests.
+</Warning>
+
+```bash
+git add node-services/webhook-service/
+git add deploy/docker/webhook-service/
+git add deploy/k8s/webhook-service.nix
+```
+
+Without this step, `gen-manifests` will fail with "file not found" errors.
+
+</Step>
+
+<Step title="Generate manifests and test">
+
+Generate Kubernetes manifests:
+
+```bash
+gen-manifests
+```
+
+Start your services:
+
+```bash
+# Using Docker Compose
+docker compose up webhook-service
+
+# Using Tilt
+tilt up
+```
+
+Test the service:
+
+```bash
+# Health check
+curl http://localhost:3001/healthz
+
+# Test your endpoint
+curl -X POST http://localhost:3001/api/webhook \
+  -H "Content-Type: application/json" \
+  -d '{"payload": "test"}'
+```
+
+</Step>
+
+</Steps>
+
+## Adding Tests
+
+Create a test file using Vitest:
+
+```javascript
+// node-services/webhook-service/__tests__/webhook.test.js
+import request from 'supertest';
+import { describe, expect, it } from 'vitest';
+import app from '../server.js';
+
+describe('POST /api/webhook', () => {
+  it('returns 200 with valid payload', async () => {
+    const res = await request(app)
+      .post('/api/webhook')
+      .send({ payload: 'test' });
+    expect(res.status).toBe(200);
+    expect(res.body.received).toBe(true);
+  });
+
+  it('returns 400 with missing payload', async () => {
+    const res = await request(app)
+      .post('/api/webhook')
+      .send({});
+    expect(res.status).toBe(400);
+  });
+});
+```
+
+Update `package.json` to add test scripts:
+
+```json
+{
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "devDependencies": {
+    "vitest": "^2.0.0",
+    "supertest": "^7.0.0"
+  }
+}
+```
+
+Run tests:
+
+```bash
+cd node-services/webhook-service
+npm test
+```
+
+## Environment Variables
+
+Add environment variables in your service configuration:
+
+**In docker-compose.yml:**
+
+```yaml
+webhook-service:
+  environment:
+    PORT: "3001"
+    NODE_ENV: "development"
+    API_KEY: "${WEBHOOK_API_KEY}"
+    DATABASE_URL: "${DATABASE_URL}"
+```
+
+**In your service code:**
+
+```javascript
+const API_KEY = process.env.API_KEY;
+if (!API_KEY) {
+  throw new Error('API_KEY environment variable is required');
+}
+```
+
+## Common Issues
+
+<AccordionGroup>
+
+<Accordion title="gen-manifests fails with 'file not found'">
+You forgot to `git add` the new files. Nix requires all files to be in the git tree.
+
+```bash
+git add deploy/k8s/webhook-service.nix
+git add node-services/webhook-service/
+```
+</Accordion>
+
+<Accordion title="npm install fails in Docker">
+Check your Dockerfile has the correct Node.js version and working directory setup:
+
+```dockerfile
+FROM node:24-alpine
+WORKDIR /app
+COPY node-services/webhook-service/package*.json ./
+RUN npm ci --only=production
+COPY node-services/webhook-service/ .
+CMD ["node", "server.js"]
+```
+</Accordion>
+
+<Accordion title="Service not accessible via Traefik">
+Verify the PathPrefix rule in docker-compose.yml:
+
+```yaml
+- "traefik.http.routers.webhook-service.rule=PathPrefix(`/webhook`)"
+```
+
+Test directly first without Traefik:
+```bash
+curl http://localhost:3001/webhook
+```
+</Accordion>
+
+<Accordion title="Live reload not working in Tilt">
+Ensure live_update configuration is correct in Tiltfile:
+
+```python
+live_update=[
+    sync('node-services/webhook-service', '/app'),
+    run('cd /app && npm install', trigger='package.json'),
+]
+```
+</Accordion>
+
+</AccordionGroup>
+
+## Next Steps
+
+- Add comprehensive tests with Vitest
+- Implement logging and error handling
+- Add request validation middleware
+- Configure CORS and rate limiting
+
+## See Also
+
+- [Testing Guide](/guides/testing) - Learn how to test Node.js services
+- [Debugging Guide](/guides/debugging) - Debug Node.js services in development
+- [Adding a Go Service](/guides/adding-go-service) - Add gRPC-based Go services

@@ -1,0 +1,286 @@
+---
+title: "Custom Language Service API"
+description: "REST API reference for the custom language service"
+---
+
+## Overview
+
+The Custom Language Service is a demonstration microservice that processes invocation requests and returns customized responses. It supports error simulation for testing different HTTP status codes and records all executions to a database.
+
+## Base URL
+
+```
+http://custom-lang-service:3000
+```
+
+---
+
+## Endpoints
+
+### Health Check
+
+<RequestExample>
+```bash GET /healthz
+curl -X GET http://custom-lang-service:3000/healthz
+```
+</RequestExample>
+
+<ResponseExample>
+```json 200 OK
+ok
+```
+
+```json 503 Service Unavailable
+{
+  "error": "db health check failed"
+}
+```
+</ResponseExample>
+
+Checks the health status of the custom language service and database connection.
+
+**Response Codes:**
+- `200` - Service is healthy
+- `503` - Database health check failed
+
+---
+
+### Invoke Service
+
+<RequestExample>
+```bash POST /invoke
+curl -X POST http://custom-lang-service:3000/invoke \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "World"
+  }'
+```
+</RequestExample>
+
+<ResponseExample>
+```json 200 OK
+{
+  "message": "Hello World from custom-lang-service!"
+}
+```
+
+```json 401 Unauthorized
+{
+  "error": "unauthorized"
+}
+```
+
+```json 403 Forbidden
+{
+  "error": "forbidden"
+}
+```
+
+```json 404 Not Found
+{
+  "error": "not found"
+}
+```
+
+```json 409 Conflict
+{
+  "error": "conflict"
+}
+```
+
+```json 429 Too Many Requests
+{
+  "error": "rate limited"
+}
+```
+
+```json 503 Service Unavailable
+{
+  "error": "service unavailable"
+}
+```
+</ResponseExample>
+
+Processes an invocation request and returns a personalized greeting message. Records each execution to the database (if configured).
+
+<ParamField body="name" type="string" default="World">
+  Name to include in the greeting message. Special values trigger error responses for testing purposes.
+</ParamField>
+
+<ResponseField name="message" type="string">
+  Greeting message (only present on successful 200 responses)
+</ResponseField>
+
+<ResponseField name="error" type="string">
+  Error description (only present on error responses)
+</ResponseField>
+
+**Response Codes:**
+- `200` - Success
+- `401` - Unauthorized (triggered by name="unauthorized")
+- `403` - Forbidden (triggered by name="forbidden")
+- `404` - Not Found (triggered by name="notfound")
+- `409` - Conflict (triggered by name="conflict")
+- `429` - Rate Limited (triggered by name="ratelimit")
+- `503` - Service Unavailable (triggered by name="unavailable")
+
+---
+
+## Special Testing Values
+
+The `/invoke` endpoint includes built-in error simulation for testing various HTTP status codes. Use these special `name` values to trigger specific error responses:
+
+| Name Value      | Status Code | Error Message         |
+|----------------|-------------|-----------------------|
+| `unauthorized` | 401         | unauthorized          |
+| `forbidden`    | 403         | forbidden             |
+| `notfound`     | 404         | not found             |
+| `conflict`     | 409         | conflict              |
+| `ratelimit`    | 429         | rate limited          |
+| `unavailable`  | 503         | service unavailable   |
+
+Any other value will result in a successful 200 response with a greeting message.
+
+---
+
+## Usage Examples
+
+### Successful Invocation
+
+<RequestExample>
+```bash Success Example
+curl -X POST http://custom-lang-service:3000/invoke \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "Alice"
+  }'
+```
+</RequestExample>
+
+<ResponseExample>
+```json 200 OK
+{
+  "message": "Hello Alice from custom-lang-service!"
+}
+```
+</ResponseExample>
+
+### Default Name
+
+<RequestExample>
+```bash Default Name
+curl -X POST http://custom-lang-service:3000/invoke \
+  -H "Content-Type: application/json" \
+  -d '{}'
+```
+</RequestExample>
+
+<ResponseExample>
+```json 200 OK
+{
+  "message": "Hello World from custom-lang-service!"
+}
+```
+</ResponseExample>
+
+### Error Simulation - Unauthorized
+
+<RequestExample>
+```bash Simulate 401 Error
+curl -X POST http://custom-lang-service:3000/invoke \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "unauthorized"
+  }'
+```
+</RequestExample>
+
+<ResponseExample>
+```json 401 Unauthorized
+{
+  "error": "unauthorized"
+}
+```
+</ResponseExample>
+
+### Error Simulation - Rate Limit
+
+<RequestExample>
+```bash Simulate 429 Error
+curl -X POST http://custom-lang-service:3000/invoke \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "ratelimit"
+  }'
+```
+</RequestExample>
+
+<ResponseExample>
+```json 429 Too Many Requests
+{
+  "error": "rate limited"
+}
+```
+</ResponseExample>
+
+### Error Simulation - Service Unavailable
+
+<RequestExample>
+```bash Simulate 503 Error
+curl -X POST http://custom-lang-service:3000/invoke \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "unavailable"
+  }'
+```
+</RequestExample>
+
+<ResponseExample>
+```json 503 Service Unavailable
+{
+  "error": "service unavailable"
+}
+```
+</ResponseExample>
+
+---
+
+## Database Recording
+
+All invocations are recorded to the database (when configured) with the following information:
+
+- **name** - The name parameter from the request
+- **result_message** - The greeting message (null for errors)
+- **status_code** - The HTTP status code returned
+
+The service continues to function even if database recording fails, logging errors to the console without affecting the response.
+
+---
+
+## Error Handling
+
+Error responses follow a consistent format:
+
+```json
+{
+  "error": "error description"
+}
+```
+
+**Error Response Status Codes:**
+- `401` - Unauthorized
+- `403` - Forbidden
+- `404` - Not Found
+- `409` - Conflict
+- `429` - Too Many Requests
+- `503` - Service Unavailable (health check failure or simulated error)
+
+---
+
+## Notes
+
+1. **Content Type**: All requests must include `Content-Type: application/json` header
+2. **Database**: The service operates with or without database configuration. Failed database operations are logged but don't interrupt request processing
+3. **Type Coercion**: The `name` parameter is converted to a string using `.toString()`
+4. **Testing**: Special name values are designed for integration testing and error handling verification
+5. **Execution History**: When the database is configured, all invocations are stored in the `executions` table for auditing and analytics
